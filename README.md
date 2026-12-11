@@ -11,10 +11,5 @@
 - **Tự động chọn đồ họa Render (OpenGL ES / Vulkan)**: Phân tích phần cứng GPU & phiên bản Vulkan thực tế để đề xuất và chuyển đổi SkiaVK / SkiaGL.
 - **Theo dõi nhiệt độ phần cứng thời gian thực**: Biểu đồ nhiệt độ trực tiếp từ `BatteryManager`, `/sys/class/thermal` và `PowerManager`, có cơ chế tự hạ xung bảo vệ khi quá nhiệt.
 
-## Tải file APK tự động từ GitHub Actions
-1. Vào tab **Actions** trên kho lưu trữ GitHub này.
-2. Chọn lần chạy **Build VP Android Optimizer APK** mới nhất (dấu tích xanh).
-3. Tải về tệp **`VP-Android-Optimizer-APK`** ở mục **Artifacts**, giải nén để lấy file `VP-Android-Optimizer-debug.apk` và cài đặt trên Android.
-
 ## Giấy phép
 Phát hành theo giấy phép mã nguồn mở [MIT License](LICENSE).
