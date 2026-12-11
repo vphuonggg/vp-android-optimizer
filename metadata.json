@@ -1,0 +1,6 @@
+{
+  "name": "VP Android Optimizer",
+  "description": "Ứng dụng mã nguồn mở tối ưu Android: cấp quyền ADB/Shell/Gỡ lỗi Wi-Fi, debloat tự động & khôi phục, dọn RAM, tăng tốc/ép xung CPU GPU, theo dõi nhiệt độ thực và tự chọn đồ họa OpenGL/Vulkan.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

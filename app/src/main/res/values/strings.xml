@@ -1,0 +1,22 @@
+<resources>
+    <string name="app_name">VP Android Optimizer</string>
+    <string name="nav_dashboard">Tổng quan</string>
+    <string name="nav_debloat">Gỡ thừa</string>
+    <string name="nav_boost">Tăng tốc</string>
+    <string name="nav_thermal">Nhiệt độ</string>
+    <string name="nav_adb_shell">ADB/Shell</string>
+    <string name="nav_history">Khôi phục</string>
+
+    <string name="cd_refresh">Làm mới dữ liệu</string>
+    <string name="cd_open_source">Thông tin mã nguồn mở</string>
+    <string name="cd_search">Tìm kiếm ứng dụng</string>
+    <string name="cd_clear_search">Xóa từ khóa tìm kiếm</string>
+    <string name="cd_copy_command">Sao chép lệnh ADB</string>
+    <string name="cd_open_settings">Mở cài đặt hệ thống</string>
+    <string name="cd_restore_app">Khôi phục ứng dụng</string>
+    <string name="cd_debloat_app">Gỡ bỏ ứng dụng</string>
+    <string name="cd_delete_history">Xóa khỏi nhật ký</string>
+    <string name="cd_ram_boost">Dọn RAM ngay</string>
+    <string name="cd_thermal_alert">Cảnh báo quá nhiệt</string>
+    <string name="cd_renderer_icon">Biểu tượng bộ kết xuất đồ họa</string>
+</resources>
