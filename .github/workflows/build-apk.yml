@@ -66,13 +66,20 @@ jobs:
           path: VP-Android-Optimizer.apk
           if-no-files-found: error
 
-      - name: Commit updated APK to repository root
+      - name: Clean old files and commit updated APK to repository root
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git rm -f --ignore-unmatch VP-Android-Optimizer-APK.zip
+          for z in *.zip; do
+            if [ -e "$z" ]; then
+              git rm -f --ignore-unmatch "$z"
+            fi
+          done
+          git rm -rf --ignore-unmatch public/assets/aistudio
           git add -f VP-Android-Optimizer.apk
           if ! git diff --cached --quiet; then
-            git commit -m "chore(release): update VP-Android-Optimizer.apk [skip ci]"
+            git commit -m "chore(release): update VP-Android-Optimizer.apk & clean old files [skip ci]"
             git push
           fi
 

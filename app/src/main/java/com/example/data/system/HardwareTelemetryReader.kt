@@ -5,9 +5,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
-import android.opengl.EGL14
-import android.opengl.EGLConfig
-import android.opengl.GLES20
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Environment
@@ -116,7 +113,7 @@ data class BoostApplyReport(
 
 class HardwareTelemetryReader(private val context: Context) {
 
-    fun readMemorySnapshot(): MemorySnapshot {
+    fun readMemorySnapshot(): MemorySnapshot = runCatching {
         val activityManager = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
         val memInfo = ActivityManager.MemoryInfo()
         activityManager.getMemoryInfo(memInfo)
@@ -130,7 +127,7 @@ class HardwareTelemetryReader(private val context: Context) {
         val freeStorage = statFs.availableBytes.coerceIn(0L, totalStorage)
         val usedStorage = (totalStorage - freeStorage).coerceAtLeast(0L)
 
-        return MemorySnapshot(
+        MemorySnapshot(
             totalRamBytes = totalRam,
             availableRamBytes = availRam,
             usedRamBytes = usedRam,
@@ -141,7 +138,7 @@ class HardwareTelemetryReader(private val context: Context) {
             usedStorageBytes = usedStorage,
             storageUsageFraction = (usedStorage.toFloat() / totalStorage.toFloat()).coerceIn(0f, 1f)
         )
-    }
+    }.getOrDefault(MemorySnapshot())
 
     fun readCpuTelemetry(): CpuTelemetry {
         val coreCount = Runtime.getRuntime().availableProcessors().coerceAtLeast(1)
@@ -204,7 +201,7 @@ class HardwareTelemetryReader(private val context: Context) {
         )
     }
 
-    fun readThermalSnapshot(): ThermalSnapshot {
+    fun readThermalSnapshot(): ThermalSnapshot = runCatching {
         val batteryIntent = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
         val rawTemp = batteryIntent?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) ?: 0
         val batteryTempC = if (rawTemp > 0) rawTemp / 10f else 0f
@@ -241,16 +238,18 @@ class HardwareTelemetryReader(private val context: Context) {
         var osSeverity = 0
         var osStatusVi = "Bình thường"
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            osSeverity = powerManager.currentThermalStatus
-            osStatusVi = when (osSeverity) {
-                PowerManager.THERMAL_STATUS_NONE -> "Mát mẻ ổn định"
-                PowerManager.THERMAL_STATUS_LIGHT -> "Ấm nhẹ"
-                PowerManager.THERMAL_STATUS_MODERATE -> "Nóng vừa (giảm xung nhẹ)"
-                PowerManager.THERMAL_STATUS_SEVERE -> "Nóng cao (hạ xung bảo vệ)"
-                PowerManager.THERMAL_STATUS_CRITICAL -> "Quá nhiệt nghiêm trọng"
-                PowerManager.THERMAL_STATUS_EMERGENCY,
-                PowerManager.THERMAL_STATUS_SHUTDOWN -> "Nguy hiểm quá nhiệt"
-                else -> "Bình thường"
+            runCatching {
+                osSeverity = powerManager.currentThermalStatus
+                osStatusVi = when (osSeverity) {
+                    PowerManager.THERMAL_STATUS_NONE -> "Mát mẻ ổn định"
+                    PowerManager.THERMAL_STATUS_LIGHT -> "Ấm nhẹ"
+                    PowerManager.THERMAL_STATUS_MODERATE -> "Nóng vừa (giảm xung nhẹ)"
+                    PowerManager.THERMAL_STATUS_SEVERE -> "Nóng cao (hạ xung bảo vệ)"
+                    PowerManager.THERMAL_STATUS_CRITICAL -> "Quá nhiệt nghiêm trọng"
+                    PowerManager.THERMAL_STATUS_EMERGENCY,
+                    PowerManager.THERMAL_STATUS_SHUTDOWN -> "Nguy hiểm quá nhiệt"
+                    else -> "Bình thường"
+                }
             }
         }
 
@@ -270,7 +269,7 @@ class HardwareTelemetryReader(private val context: Context) {
             addAll(zoneSensors.take(8))
         }
 
-        return ThermalSnapshot(
+        ThermalSnapshot(
             batteryTempCelsius = batteryTempC,
             batteryLevel = batteryPct,
             batteryVoltageMv = voltage,
@@ -284,12 +283,12 @@ class HardwareTelemetryReader(private val context: Context) {
             thermalHeadroom = headroom,
             timestampMillis = System.currentTimeMillis()
         )
-    }
+    }.getOrDefault(ThermalSnapshot())
 
     suspend fun probeGraphicsCapabilities(
         memory: MemorySnapshot,
         thermal: ThermalSnapshot
-    ): GraphicsCapabilities = withContext(Dispatchers.Default) {
+    ): GraphicsCapabilities = withContext(Dispatchers.IO) {
         val pm = context.packageManager
         val vulkanSupported = pm.hasSystemFeature(PackageManager.FEATURE_VULKAN_HARDWARE_LEVEL)
         val vulkanFeature = pm.systemAvailableFeatures
@@ -555,55 +554,46 @@ class HardwareTelemetryReader(private val context: Context) {
         }
     }
 
+    /**
+     * Reads GPU/OpenGL hardware metadata safely without touching EGL_DEFAULT_DISPLAY,
+     * preventing any conflict with Android HWUI / Skia RenderThread.
+     */
     private fun queryEglGpuStrings(): Triple<String, String, String> {
-        var display = EGL14.EGL_NO_DISPLAY
-        var context = EGL14.EGL_NO_CONTEXT
-        var surface = EGL14.EGL_NO_SURFACE
-        return try {
-            display = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
-            if (display == EGL14.EGL_NO_DISPLAY) {
-                return Triple("GPU Android (Không truy vấn EGL)", Build.MANUFACTURER, "OpenGL ES 3.x")
-            }
-            val version = IntArray(2)
-            if (!EGL14.eglInitialize(display, version, 0, version, 1)) {
-                return Triple("GPU Android", Build.MANUFACTURER, "OpenGL ES 3.x")
-            }
-            val attribList = intArrayOf(
-                EGL14.EGL_RENDERABLE_TYPE, EGL14.EGL_OPENGL_ES2_BIT,
-                EGL14.EGL_SURFACE_TYPE, EGL14.EGL_PBUFFER_BIT,
-                EGL14.EGL_RED_SIZE, 8,
-                EGL14.EGL_GREEN_SIZE, 8,
-                EGL14.EGL_BLUE_SIZE, 8,
-                EGL14.EGL_NONE
-            )
-            val configs = arrayOfNulls<EGLConfig>(1)
-            val numConfig = IntArray(1)
-            EGL14.eglChooseConfig(display, attribList, 0, configs, 0, 1, numConfig, 0)
-            val config = configs.firstOrNull()
-                ?: return Triple("GPU Android", Build.MANUFACTURER, "OpenGL ES 3.x")
+        val glesVersion = runCatching {
+            val am = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+            val cfg = am.deviceConfigurationInfo
+            val ver = cfg?.glEsVersion?.takeIf { it.isNotBlank() }
+            if (ver != null) "OpenGL ES $ver" else "OpenGL ES 3.0"
+        }.getOrDefault("OpenGL ES 3.0")
 
-            val contextAttribs = intArrayOf(EGL14.EGL_CONTEXT_CLIENT_VERSION, 2, EGL14.EGL_NONE)
-            context = EGL14.eglCreateContext(display, config, EGL14.EGL_NO_CONTEXT, contextAttribs, 0)
-            val surfaceAttribs = intArrayOf(EGL14.EGL_WIDTH, 1, EGL14.EGL_HEIGHT, 1, EGL14.EGL_NONE)
-            surface = EGL14.eglCreatePbufferSurface(display, config, surfaceAttribs, 0)
-            EGL14.eglMakeCurrent(display, surface, surface, context)
+        val vulkanDriver = readSystemProperty("ro.hardware.vulkan")
+        val eglDriver = readSystemProperty("ro.hardware.egl")
+        val boardPlatform = readSystemProperty("ro.board.platform")
+        val hardware = Build.HARDWARE.lowercase()
+        val combined = listOfNotNull(vulkanDriver, eglDriver, boardPlatform, hardware).joinToString(" ").lowercase()
 
-            val renderer = GLES20.glGetString(GLES20.GL_RENDERER)?.takeIf { it.isNotBlank() } ?: "GPU Android"
-            val vendor = GLES20.glGetString(GLES20.GL_VENDOR)?.takeIf { it.isNotBlank() } ?: Build.MANUFACTURER
-            val glesVer = GLES20.glGetString(GLES20.GL_VERSION)?.takeIf { it.isNotBlank() } ?: "OpenGL ES 3.0"
-            Triple(renderer, vendor, glesVer)
-        } catch (_: Throwable) {
-            Triple("GPU ${Build.HARDWARE.uppercase()}", Build.MANUFACTURER, "OpenGL ES 3.x")
-        } finally {
-            runCatching {
-                if (display != EGL14.EGL_NO_DISPLAY) {
-                    EGL14.eglMakeCurrent(display, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT)
-                    if (surface != EGL14.EGL_NO_SURFACE) EGL14.eglDestroySurface(display, surface)
-                    if (context != EGL14.EGL_NO_CONTEXT) EGL14.eglDestroyContext(display, context)
-                    EGL14.eglTerminate(display)
-                }
-            }
+        val renderer = when {
+            combined.contains("adreno") -> "Qualcomm Adreno (${boardPlatform ?: vulkanDriver ?: "GPU"})"
+            combined.contains("mali") -> "ARM Mali (${boardPlatform ?: vulkanDriver ?: "GPU"})"
+            combined.contains("xclipse") || combined.contains("exynos") -> "Samsung Xclipse / Mali (${boardPlatform ?: "Exynos"})"
+            combined.contains("powervr") || combined.contains("img") -> "Imagination PowerVR (${boardPlatform ?: "GPU"})"
+            combined.contains("swiftshader") -> "SwiftShader Software GPU"
+            combined.contains("ranchu") || combined.contains("goldfish") || combined.contains("emulation") ->
+                "Android Emulator GPU (${eglDriver ?: hardware})"
+            !vulkanDriver.isNullOrBlank() -> "GPU ${vulkanDriver.uppercase()}"
+            !eglDriver.isNullOrBlank() -> "GPU ${eglDriver.uppercase()}"
+            else -> "GPU ${Build.HARDWARE.uppercase()}"
         }
+
+        val vendor = when {
+            combined.contains("adreno") || combined.contains("qcom") -> "Qualcomm"
+            combined.contains("mali") -> "ARM"
+            combined.contains("powervr") -> "Imagination Technologies"
+            combined.contains("xclipse") -> "Samsung / AMD"
+            else -> Build.MANUFACTURER.uppercase()
+        }
+
+        return Triple(renderer, vendor, glesVersion)
     }
 
     private fun readSystemProperty(propName: String): String? = runCatching {

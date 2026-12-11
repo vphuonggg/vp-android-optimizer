@@ -26,9 +26,11 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 enum class DebloatFilter(val labelVi: String) {
     RECOMMENDED("Chuẩn ROM nhẹ"),
@@ -197,6 +199,7 @@ class OptimizerViewModel(application: Application) : AndroidViewModel(applicatio
     val events: SharedFlow<OptimizerEvent> = _events.asSharedFlow()
 
     private var lastAutoThrottleTime = 0L
+    private var initialLoadStarted = false
 
     init {
         observePersistence()
@@ -205,50 +208,59 @@ class OptimizerViewModel(application: Application) : AndroidViewModel(applicatio
 
     private fun observePersistence() {
         viewModelScope.launch {
-            repository.settingsFlow.collect { settings ->
-                _uiState.update { it.copy(settings = settings) }
-            }
+            repository.settingsFlow
+                .catch { /* keep default settings on read error */ }
+                .collect { settings ->
+                    _uiState.update { it.copy(settings = settings) }
+                }
         }
         viewModelScope.launch {
-            repository.debloatedHistoryFlow.collect { history ->
-                val statusMap = history.associate { entity ->
-                    entity.packageName to repository.isPackageCurrentlyEnabled(entity.packageName)
+            repository.debloatedHistoryFlow
+                .catch { /* keep empty history on DB error */ }
+                .collect { history ->
+                    val statusMap = withContext(Dispatchers.IO) {
+                        history.associate { entity ->
+                            entity.packageName to repository.isPackageCurrentlyEnabled(entity.packageName)
+                        }
+                    }
+                    _uiState.update {
+                        it.copy(
+                            debloatedHistory = history,
+                            packageLiveStatus = statusMap
+                        )
+                    }
                 }
-                _uiState.update {
-                    it.copy(
-                        debloatedHistory = history,
-                        packageLiveStatus = statusMap
-                    )
-                }
-            }
         }
     }
 
     private fun initializeDeviceAndTelemetry() {
-        viewModelScope.launch {
-            val env = repository.inspectAdbEnvironment(rootCached = null)
-            val hasUsage = repository.hasUsageStatsPermission()
-            val memory = repository.readMemorySnapshot()
-            val thermal = repository.readThermalSnapshot()
-            val cpu = repository.readCpuTelemetry()
-            val graphics = repository.probeGraphicsCapabilities(memory, thermal)
+        initialLoadStarted = true
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                val env = repository.inspectAdbEnvironment(rootCached = null)
+                val hasUsage = repository.hasUsageStatsPermission()
+                val memory = repository.readMemorySnapshot()
+                val thermal = repository.readThermalSnapshot()
+                val cpu = repository.readCpuTelemetry()
+                val graphics = repository.probeGraphicsCapabilities(memory, thermal)
 
-            _uiState.update {
-                it.copy(
-                    adbEnv = env,
-                    hasUsageStatsAccess = hasUsage,
-                    memory = memory,
-                    cpu = cpu,
-                    thermal = thermal,
-                    graphics = graphics,
-                    thermalHistory = listOf(
-                        ThermalDataPoint(
-                            timestampMillis = thermal.timestampMillis,
-                            primaryTempC = thermal.primaryTempCelsius,
-                            batteryTempC = thermal.batteryTempCelsius
+                _uiState.update {
+                    it.copy(
+                        adbEnv = env,
+                        hasUsageStatsAccess = hasUsage,
+                        memory = memory,
+                        cpu = cpu,
+                        thermal = thermal,
+                        graphics = graphics,
+                        thermalHistory = listOf(
+                            ThermalDataPoint(
+                                timestampMillis = thermal.timestampMillis,
+                                primaryTempC = thermal.primaryTempCelsius,
+                                batteryTempC = thermal.batteryTempCelsius
+                            )
                         )
                     )
-                )
+                }
             }
 
             refreshInstalledApps()
@@ -260,57 +272,62 @@ class OptimizerViewModel(application: Application) : AndroidViewModel(applicatio
         viewModelScope.launch(Dispatchers.IO) {
             while (isActive) {
                 delay(1500L)
-                val memory = repository.readMemorySnapshot()
-                val cpu = repository.readCpuTelemetry()
-                val thermal = repository.readThermalSnapshot()
+                runCatching {
+                    val memory = repository.readMemorySnapshot()
+                    val cpu = repository.readCpuTelemetry()
+                    val thermal = repository.readThermalSnapshot()
 
-                val currentState = _uiState.value
-                val alert = thermal.primaryTempCelsius >= currentState.settings.thermalLimitCelsius ||
-                    thermal.osThermalSeverity >= 3
+                    val currentState = _uiState.value
+                    val alert = thermal.primaryTempCelsius >= currentState.settings.thermalLimitCelsius ||
+                        thermal.osThermalSeverity >= 3
 
-                val updatedHistory = (currentState.thermalHistory + ThermalDataPoint(
-                    timestampMillis = thermal.timestampMillis,
-                    primaryTempC = thermal.primaryTempCelsius,
-                    batteryTempC = thermal.batteryTempCelsius
-                )).takeLast(48)
+                    val updatedHistory = (currentState.thermalHistory + ThermalDataPoint(
+                        timestampMillis = thermal.timestampMillis,
+                        primaryTempC = thermal.primaryTempCelsius,
+                        batteryTempC = thermal.batteryTempCelsius
+                    )).takeLast(48)
 
-                _uiState.update {
-                    it.copy(
-                        memory = memory,
-                        cpu = cpu,
-                        thermal = thermal,
-                        thermalHistory = updatedHistory,
-                        isThermalAlertActive = alert
-                    )
-                }
-
-                val now = System.currentTimeMillis()
-                if (alert &&
-                    currentState.settings.autoThermalProtect &&
-                    (currentState.settings.performanceProfile == PerformanceProfile.OVERCLOCK ||
-                        currentState.settings.performanceProfile == PerformanceProfile.PERFORMANCE) &&
-                    (now - lastAutoThrottleTime > 30_000L)
-                ) {
-                    lastAutoThrottleTime = now
-                    repository.applyPerformanceProfile(
-                        profile = PerformanceProfile.BALANCED,
-                        boostPercent = 75,
-                        hasRoot = currentState.isRootAvailable
-                    )
-                    _events.tryEmit(
-                        OptimizerEvent.ShowMessage(
-                            "Cảnh báo nhiệt độ ${String.format("%.1f", thermal.primaryTempCelsius)}°C! Tự động hạ về chế độ Cân bằng để bảo vệ phần cứng."
+                    _uiState.update {
+                        it.copy(
+                            memory = memory,
+                            cpu = cpu,
+                            thermal = thermal,
+                            thermalHistory = updatedHistory,
+                            isThermalAlertActive = alert
                         )
-                    )
+                    }
+
+                    val now = System.currentTimeMillis()
+                    if (alert &&
+                        currentState.settings.autoThermalProtect &&
+                        (currentState.settings.performanceProfile == PerformanceProfile.OVERCLOCK ||
+                            currentState.settings.performanceProfile == PerformanceProfile.PERFORMANCE) &&
+                        (now - lastAutoThrottleTime > 30_000L)
+                    ) {
+                        lastAutoThrottleTime = now
+                        repository.applyPerformanceProfile(
+                            profile = PerformanceProfile.BALANCED,
+                            boostPercent = 75,
+                            hasRoot = currentState.isRootAvailable
+                        )
+                        _events.tryEmit(
+                            OptimizerEvent.ShowMessage(
+                                "Cảnh báo nhiệt độ ${String.format("%.1f", thermal.primaryTempCelsius)}°C! Tự động hạ về chế độ Cân bằng để bảo vệ phần cứng."
+                            )
+                        )
+                    }
                 }
             }
         }
     }
 
     fun refreshAllStatus() {
-        viewModelScope.launch {
-            val env = repository.inspectAdbEnvironment(rootCached = null)
-            _uiState.update { it.copy(adbEnv = env) }
+        if (!initialLoadStarted) return
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                val env = repository.inspectAdbEnvironment(rootCached = null)
+                _uiState.update { it.copy(adbEnv = env) }
+            }
             refreshInstalledApps()
         }
     }
