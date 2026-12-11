@@ -31,28 +31,28 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 enum class DebloatFilter(val labelVi: String) {
-    ALL("Tất cả"),
-    SAFE_BLOAT("Nên gỡ"),
-    UNUSED("Ít dùng"),
-    SYSTEM("Hệ thống"),
-    USER("Người dùng")
+    RECOMMENDED("Chuẩn ROM nhẹ"),
+    SAFE_BLOAT("Rác cài sẵn"),
+    UNUSED("Không dùng 30 ngày"),
+    OPTIONAL("Dịch vụ hãng"),
+    USER("App đã cài")
 }
 
 enum class AutoDebloatPreset(
     val labelVi: String,
     val subtitleVi: String
 ) {
-    SAFE_ONLY(
-        labelVi = "An toàn (Khuyến nghị)",
-        subtitleVi = "Chỉ tự động gỡ bloatware, quảng cáo hệ thống & ứng dụng đối tác đã kiểm chứng an toàn."
+    LITE_ROM(
+        labelVi = "Chuẩn ROM nhẹ (Khuyến nghị)",
+        subtitleVi = "Chỉ gỡ rác cài sẵn, quảng cáo & theo dõi ngầm. Giữ nguyên 100% Camera, Nghe gọi, Tin nhắn, Bàn phím, Cài đặt và lõi Android."
     ),
-    SAFE_AND_UNUSED(
-        labelVi = "An toàn + Ít dùng",
-        subtitleVi = "Gỡ bloatware an toàn kèm các ứng dụng người dùng không mở trong 30 ngày qua."
+    LITE_ROM_UNUSED(
+        labelVi = "ROM nhẹ + App bỏ không 30 ngày",
+        subtitleVi = "Gỡ rác cài sẵn kèm các ứng dụng người dùng bạn không mở trong 30 ngày qua."
     ),
-    DEEP_CLEAN(
-        labelVi = "Dọn sâu (An toàn + Cẩn thận)",
-        subtitleVi = "Gỡ cả ứng dụng hãng cài thêm (Bixby, trình duyệt phụ...). Không bao giờ chạm lõi Android."
+    MINIMAL_OS(
+        labelVi = "Siêu gọn (+ Dịch vụ hãng)",
+        subtitleVi = "Gỡ thêm dịch vụ phụ của hãng (Bixby, Android Auto, trình duyệt phụ...). Vẫn khóa chặt toàn bộ lõi hệ thống & app cơ bản."
     )
 }
 
@@ -93,7 +93,8 @@ data class OptimizerUiState(
     val installedApps: List<InstalledAppItem> = emptyList(),
     val debloatedHistory: List<DebloatedAppEntity> = emptyList(),
     val packageLiveStatus: Map<String, Boolean> = emptyMap(),
-    val debloatFilter: DebloatFilter = DebloatFilter.ALL,
+    val debloatFilter: DebloatFilter = DebloatFilter.RECOMMENDED,
+    val showProtectedSystemApps: Boolean = false,
     val searchQuery: String = "",
     val lastRamCleanReport: RamCleanReport? = null,
     val lastAdbCommand: String? = null
@@ -108,15 +109,34 @@ data class OptimizerUiState(
             settings.rendererMode
         }
 
+    val protectedCoreCount: Int
+        get() = installedApps.count { it.safetyLevel == SafetyLevel.CORE }
+
+    val optionalOemCount: Int
+        get() = installedApps.count { it.safetyLevel == SafetyLevel.CAUTION }
+
+    val recommendedDebloatCount: Int
+        get() = installedApps.count {
+            it.safetyLevel == SafetyLevel.SAFE ||
+                (it.safetyLevel == SafetyLevel.USER && it.isUnused30Days)
+        }
+
     val filteredApps: List<InstalledAppItem>
         get() {
             val q = searchQuery.trim().lowercase()
             return installedApps.filter { app ->
+                // Hide protected core/system OS apps unless user explicitly opts in to inspect them
+                if (app.safetyLevel == SafetyLevel.CORE && !showProtectedSystemApps) {
+                    return@filter false
+                }
                 val matchesFilter = when (debloatFilter) {
-                    DebloatFilter.ALL -> true
+                    DebloatFilter.RECOMMENDED ->
+                        app.safetyLevel == SafetyLevel.SAFE ||
+                            (app.safetyLevel == SafetyLevel.USER && app.isUnused30Days) ||
+                            (showProtectedSystemApps && app.safetyLevel == SafetyLevel.CORE)
                     DebloatFilter.SAFE_BLOAT -> app.safetyLevel == SafetyLevel.SAFE
                     DebloatFilter.UNUSED -> app.isUnused30Days && app.safetyLevel != SafetyLevel.CORE
-                    DebloatFilter.SYSTEM -> app.isSystemApp
+                    DebloatFilter.OPTIONAL -> app.safetyLevel == SafetyLevel.CAUTION
                     DebloatFilter.USER -> !app.isSystemApp
                 }
                 val matchesQuery = q.isEmpty() ||
@@ -129,11 +149,11 @@ data class OptimizerUiState(
     fun candidatesForPreset(preset: AutoDebloatPreset): List<InstalledAppItem> {
         return installedApps.filter { app ->
             when (preset) {
-                AutoDebloatPreset.SAFE_ONLY -> app.safetyLevel == SafetyLevel.SAFE
-                AutoDebloatPreset.SAFE_AND_UNUSED ->
+                AutoDebloatPreset.LITE_ROM -> app.safetyLevel == SafetyLevel.SAFE
+                AutoDebloatPreset.LITE_ROM_UNUSED ->
                     app.safetyLevel == SafetyLevel.SAFE ||
                         (app.safetyLevel == SafetyLevel.USER && app.isUnused30Days)
-                AutoDebloatPreset.DEEP_CLEAN ->
+                AutoDebloatPreset.MINIMAL_OS ->
                     app.safetyLevel == SafetyLevel.SAFE || app.safetyLevel == SafetyLevel.CAUTION
             }
         }
@@ -462,6 +482,10 @@ class OptimizerViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun setDebloatFilter(filter: DebloatFilter) {
         _uiState.update { it.copy(debloatFilter = filter) }
+    }
+
+    fun setShowProtectedSystemApps(show: Boolean) {
+        _uiState.update { it.copy(showProtectedSystemApps = show) }
     }
 
     fun setSearchQuery(query: String) {

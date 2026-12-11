@@ -307,8 +307,8 @@ fun DashboardScreen(
         item {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 QuickModuleRow(
-                    title = "Gỡ Bloatware & Debloat Tự Động",
-                    subtitle = "${state.installedApps.size} ứng dụng đã quét • ${state.safeBloatCount} gói an toàn để gỡ tự động",
+                    title = "Gỡ Bloatware & Debloat Chuẩn ROM nhẹ",
+                    subtitle = "${state.recommendedDebloatCount} mục đề xuất dọn • Đã bảo vệ ${state.protectedCoreCount} gói hệ thống lõi",
                     icon = Icons.Filled.DeleteSweep,
                     onClick = onNavigateToDebloat,
                     testTag = "quick_go_debloat"

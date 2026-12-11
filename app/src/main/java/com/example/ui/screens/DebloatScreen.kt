@@ -85,7 +85,7 @@ fun DebloatScreen(
     modifier: Modifier = Modifier
 ) {
     var pendingConfirmApp by remember { mutableStateOf<InstalledAppItem?>(null) }
-    var selectedPreset by remember { mutableStateOf(AutoDebloatPreset.SAFE_ONLY) }
+    var selectedPreset by remember { mutableStateOf(AutoDebloatPreset.LITE_ROM) }
     var showAutoDebloatDialog by remember { mutableStateOf(false) }
 
     val autoCandidates = remember(state.installedApps, selectedPreset) {
@@ -287,10 +287,10 @@ fun DebloatScreen(
         ) {
             items(DebloatFilter.entries) { filter ->
                 val count = when (filter) {
-                    DebloatFilter.ALL -> state.installedApps.size
+                    DebloatFilter.RECOMMENDED -> state.recommendedDebloatCount
                     DebloatFilter.SAFE_BLOAT -> state.safeBloatCount
                     DebloatFilter.UNUSED -> state.unusedAppCount
-                    DebloatFilter.SYSTEM -> state.installedApps.count { it.isSystemApp }
+                    DebloatFilter.OPTIONAL -> state.optionalOemCount
                     DebloatFilter.USER -> state.installedApps.count { !it.isSystemApp }
                 }
                 FilterChip(
@@ -359,7 +359,7 @@ fun DebloatScreen(
                                         modifier = Modifier.size(20.dp)
                                     )
                                     Text(
-                                        text = "Debloat Tự Động",
+                                        text = "Debloat Tự Động • Chuẩn ROM nhẹ",
                                         style = MaterialTheme.typography.titleMedium,
                                         color = MaterialTheme.colorScheme.onSurface
                                     )
@@ -471,6 +471,35 @@ fun DebloatScreen(
                     }
                 }
 
+                // Lite-ROM System Protection Banner
+                item {
+                    Surface(
+                        shape = MaterialTheme.shapes.medium,
+                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.28f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.35f))
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Shield,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.secondary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Text(
+                                text = "Chế độ ROM nhẹ: đã tự động bảo vệ & ẩn ${state.protectedCoreCount} gói hệ thống thiết yếu (Nghe gọi, Tin nhắn, Camera, Bàn phím, Cài đặt, lõi Android).",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                }
+
                 // Usage stats helper banner
                 if (!state.hasUsageStatsAccess) {
                     item {
@@ -578,12 +607,20 @@ fun DebloatScreen(
                                     modifier = Modifier.size(38.dp)
                                 )
                                 Text(
-                                    text = "Không có ứng dụng nào khớp bộ lọc",
+                                    text = if (state.searchQuery.isNotBlank()) {
+                                        "Không tìm thấy ứng dụng khớp từ khóa"
+                                    } else {
+                                        "Máy đã gọn chuẩn ROM nhẹ!"
+                                    },
                                     style = MaterialTheme.typography.titleMedium,
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
                                 Text(
-                                    text = "Thử chuyển sang mục \"Tất cả\" hoặc xóa từ khóa tìm kiếm.",
+                                    text = if (state.searchQuery.isNotBlank()) {
+                                        "Thử xóa từ khóa hoặc chuyển sang tab \"App đã cài\"."
+                                    } else {
+                                        "Không phát hiện ứng dụng rác thừa nào ở mục này. Toàn bộ ${state.protectedCoreCount} gói hệ thống thiết yếu đang được bảo vệ an toàn."
+                                    },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
